@@ -161,7 +161,7 @@ void RobotClient::runNetwork() {
       }
     }
     if (!clockSynchronized) {
-      configTime(0, 0, "time.cloudflare.com", "pool.ntp.org");
+      configTime(19800, 0, "time.cloudflare.com", "pool.ntp.org");
       Serial.println("Synchronizing clock for verified TLS");
       const uint32_t syncStartedMs = millis();
       while (time(nullptr) < kValidClockEpoch && millis() - syncStartedMs < kClockSyncTimeoutMs) {
