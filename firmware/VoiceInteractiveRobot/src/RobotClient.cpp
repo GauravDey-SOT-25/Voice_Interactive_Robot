@@ -4,7 +4,9 @@
 #include "../include/RobotSecrets.h"
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <esp_heap_caps.h>
+#include <time.h>
 
 #ifndef ROBOT_LIVE_WS_HOST
 #define ROBOT_LIVE_WS_HOST "robot-api.example.com"
@@ -21,7 +23,9 @@ constexpr size_t kAudioQueueDepth = 8;
 constexpr size_t kMaxSocketAudioBytes = 8192;
 constexpr uint32_t kWifiQualityCheckMs = 5000;
 constexpr uint32_t kWifiReselectCooldownMs = 30000;
+constexpr uint32_t kClockSyncTimeoutMs = 20000;
 constexpr int kWifiWeakSignalDbm = -78;
+constexpr time_t kValidClockEpoch = 1767225600;  // 2026-01-01 UTC
 constexpr char kStartMessage[] =
     "{\"type\":\"start\",\"format\":\"s16le\",\"sample_rate\":16000,\"channels\":1}";
 constexpr char kInterruptMessage[] = "{\"type\":\"interrupt\"}";
@@ -30,7 +34,10 @@ constexpr char kInterruptMessage[] = "{\"type\":\"interrupt\"}";
 RobotClient* RobotClient::activeClient_ = nullptr;
 
 bool RobotClient::connectWifi() {
-  return wifiMulti_.run(10000) == WL_CONNECTED;
+  if (wifiMulti_.run(10000) != WL_CONNECTED) return false;
+  Serial.printf("Wi-Fi connected to %s: RSSI %d dBm, IP %s\n", WiFi.SSID().c_str(), WiFi.RSSI(),
+                WiFi.localIP().toString().c_str());
+  return true;
 }
 
 bool RobotClient::startLive(AudioEngine& audio) {
@@ -129,6 +136,7 @@ void RobotClient::handleSocketEvent(WStype_t type, uint8_t* payload, size_t leng
 }
 
 void RobotClient::runNetwork() {
+  bool clockSynchronized = false;
   while (true) {
     const uint32_t now = millis();
     if (now - lastWifiQualityCheckMs_ >= kWifiQualityCheckMs) {
@@ -140,6 +148,7 @@ void RobotClient::runNetwork() {
         socket_.disconnect();
         connected_ = false;
         startSent_ = false;
+        socketConfigured_ = false;
         WiFi.disconnect(false, false);
         vTaskDelay(pdMS_TO_TICKS(100));
       }
@@ -151,10 +160,43 @@ void RobotClient::runNetwork() {
         continue;
       }
     }
-    if (socket_.getUrl().isEmpty()) {
+    if (!clockSynchronized) {
+      configTime(0, 0, "time.cloudflare.com", "pool.ntp.org");
+      Serial.println("Synchronizing clock for verified TLS");
+      const uint32_t syncStartedMs = millis();
+      while (time(nullptr) < kValidClockEpoch && millis() - syncStartedMs < kClockSyncTimeoutMs) {
+        vTaskDelay(pdMS_TO_TICKS(500));
+      }
+      clockSynchronized = time(nullptr) >= kValidClockEpoch;
+      if (!clockSynchronized) {
+        Serial.println("Clock sync failed; secure backend connection will retry");
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        continue;
+      }
+      Serial.println("Clock synchronized; TLS certificate checks enabled");
+    }
+    if (!socketConfigured_) {
+      WiFiClient tcpProbe;
+      if (tcpProbe.connect(ROBOT_LIVE_WS_HOST, ROBOT_LIVE_WS_PORT, 5000)) {
+        Serial.println("Backend TCP route reachable");
+      } else {
+        Serial.println("Backend TCP route failed");
+      }
+      tcpProbe.stop();
+      WiFiClientSecure tlsProbe;
+      tlsProbe.setCACert(ROBOT_ROOT_CA_PEM);
+      if (!tlsProbe.connect(ROBOT_LIVE_WS_HOST, ROBOT_LIVE_WS_PORT, 10000)) {
+        char tlsError[128] = {};
+        const int tlsCode = tlsProbe.lastError(tlsError, sizeof(tlsError));
+        Serial.printf("Backend TLS probe failed (%d): %s\n", tlsCode, tlsError);
+      } else {
+        Serial.println("Backend TLS certificate and route verified");
+      }
+      tlsProbe.stop();
       String authorization = String("Authorization: Bearer ") + ROBOT_DEVICE_TOKEN + "\r\n";
       socket_.setExtraHeaders(authorization.c_str());
       socket_.beginSslWithCA(ROBOT_LIVE_WS_HOST, ROBOT_LIVE_WS_PORT, ROBOT_LIVE_WS_PATH, ROBOT_ROOT_CA_PEM);
+      socketConfigured_ = true;
     }
 
     socket_.loop();
