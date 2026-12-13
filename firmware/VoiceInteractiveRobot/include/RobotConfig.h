@@ -19,6 +19,7 @@ constexpr uint32_t kMinimumUtteranceMs = 250;
 constexpr uint32_t kMaximumUtteranceMs = 15000;
 constexpr uint32_t kPreRollMs = 320;
 constexpr uint32_t kBargeInConfirmMs = 220;
+constexpr uint32_t kBargeInGraceMs = 500;
 constexpr float kNoiseFloorTrackingAlpha = 0.05f;
 constexpr float kNoiseGateRatio = 2.2f;
 constexpr int16_t kNoiseGateMinimumThreshold = 160;

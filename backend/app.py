@@ -109,6 +109,7 @@ def create_app(
                     timeout=config.live_session_timeout_seconds,
                 )
                 selected_name = name
+                logger.info("Live speech provider connected: %s", selected_name)
                 break
             except Exception as exc:  # noqa: BLE001 - vendor SDK errors differ by provider
                 failures.append(f"{name}:{type(exc).__name__}")
@@ -123,6 +124,7 @@ def create_app(
         )
 
         async def send_input() -> None:
+            audio_frames = 0
             while True:
                 packet = await websocket.receive()
                 if packet["type"] == "websocket.disconnect":
@@ -147,14 +149,23 @@ def create_app(
                         await websocket.send_json({"type": "error", "code": "invalid_audio_frame"})
                         continue
                     await session.send_audio(audio)
+                    audio_frames += 1
+                    if audio_frames == 1:
+                        logger.info("Live microphone audio received from device")
 
         async def send_output() -> None:
+            audio_frames = 0
             async for event in session.receive():
                 if event.kind == "audio":
                     if len(event.data) % 2:
                         continue
+                    audio_frames += 1
+                    if audio_frames == 1:
+                        logger.info("Live provider response audio received")
                     await websocket.send_bytes(event.data)
                 elif event.text:
+                    if '"type":"response_complete"' in event.text:
+                        logger.info("Live provider turn completed")
                     await websocket.send_text(event.text)
 
         tasks = [asyncio.create_task(send_input()), asyncio.create_task(send_output())]

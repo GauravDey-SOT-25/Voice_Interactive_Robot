@@ -11,6 +11,7 @@ class AudioEngine {
   bool playPcm(const uint8_t* data, size_t bytes);
   bool stopPlayback();
   bool isPlaybackActive() const;
+  bool canBargeIn() const;
   bool wasBargeInRequested() const;
   void requestBargeIn();
   static void convertInmp441Word(int32_t word, int16_t* output);
@@ -38,4 +39,5 @@ class AudioEngine {
   float noiseFloor_ = 180.0f;
   volatile bool playbackActive_ = false;
   volatile bool bargeInRequested_ = false;
+  uint32_t playbackStartedMs_ = 0;
 };

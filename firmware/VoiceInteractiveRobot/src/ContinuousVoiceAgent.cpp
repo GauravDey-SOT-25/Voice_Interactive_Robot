@@ -31,7 +31,7 @@ void ContinuousVoiceAgent::listenLoop() {
 
     client_->sendAudio(frame_, frames);
     const uint32_t now = millis();
-    if (speech && audio_->isPlaybackActive()) {
+    if (speech && audio_->canBargeIn()) {
       if (!bargeInTriggered_ && bargeInSinceMs_ == 0) bargeInSinceMs_ = now;
       if (!bargeInTriggered_ && now - bargeInSinceMs_ >= RobotConfig::kBargeInConfirmMs) {
         audio_->requestBargeIn();

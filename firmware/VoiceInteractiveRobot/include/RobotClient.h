@@ -36,6 +36,7 @@ class RobotClient {
   volatile bool interruptionPending_ = false;
   bool socketConfigured_ = false;
   bool outputActive_ = false;
+  uint32_t outputAudioBytes_ = 0;
   uint32_t lastWifiQualityCheckMs_ = 0;
   uint32_t lastWifiReselectMs_ = 0;
   static RobotClient* activeClient_;

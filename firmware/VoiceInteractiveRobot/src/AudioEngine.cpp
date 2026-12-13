@@ -163,6 +163,7 @@ bool AudioEngine::startPlayback() {
   resetPlaybackReference();
   bargeInRequested_ = false;
   playbackActive_ = createSpeakerChannel();
+  if (playbackActive_) playbackStartedMs_ = millis();
   return playbackActive_;
 }
 
@@ -174,7 +175,11 @@ bool AudioEngine::playPcm(const uint8_t* data, size_t bytes) {
     const size_t chunkBytes = min(static_cast<size_t>(1024), bytes - offset) & ~static_cast<size_t>(1);
     size_t written = 0;
     const esp_err_t result = i2s_channel_write(static_cast<i2s_chan_handle_t>(speakerChannel_), data + offset, chunkBytes, &written, 100);
-    if (result != ESP_OK || written == 0) return false;
+    if (result != ESP_OK || written == 0) {
+      Serial.printf("Speaker I2S write error: %s, %u of %u bytes\n", esp_err_to_name(result),
+                    static_cast<unsigned>(written), static_cast<unsigned>(chunkBytes));
+      return false;
+    }
     pushPlaybackReference(reinterpret_cast<const int16_t*>(data + offset), written / sizeof(int16_t));
     offset += written;
   }
@@ -183,11 +188,16 @@ bool AudioEngine::playPcm(const uint8_t* data, size_t bytes) {
 
 bool AudioEngine::stopPlayback() {
   playbackActive_ = false;
+  playbackStartedMs_ = 0;
   destroySpeakerChannel();
   return true;
 }
 
 bool AudioEngine::isPlaybackActive() const { return playbackActive_; }
+bool AudioEngine::canBargeIn() const {
+  return playbackActive_ && playbackStartedMs_ != 0 &&
+         millis() - playbackStartedMs_ >= RobotConfig::kBargeInGraceMs;
+}
 bool AudioEngine::wasBargeInRequested() const { return bargeInRequested_; }
 void AudioEngine::requestBargeIn() { bargeInRequested_ = true; }
 

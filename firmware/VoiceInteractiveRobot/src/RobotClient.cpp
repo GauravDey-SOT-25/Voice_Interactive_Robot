@@ -93,6 +93,7 @@ void RobotClient::handleSocketEvent(WStype_t type, uint8_t* payload, size_t leng
       connected_ = true;
       startSent_ = false;
       outputActive_ = false;
+      outputAudioBytes_ = 0;
       Serial.println("Live speech WebSocket connected");
       break;
     case WStype_DISCONNECTED:
@@ -114,8 +115,13 @@ void RobotClient::handleSocketEvent(WStype_t type, uint8_t* payload, size_t leng
       if (strstr(eventText, "\"type\":\"response_complete\"") != nullptr ||
           strstr(eventText, "\"type\":\"error\"") != nullptr ||
           strstr(eventText, "live_session_failed") != nullptr) {
+        if (strstr(eventText, "\"type\":\"response_complete\"") != nullptr) {
+          Serial.printf("Live response complete; %lu PCM bytes sent to speaker I2S\n",
+                        static_cast<unsigned long>(outputAudioBytes_));
+        }
         if (outputActive_) audio_->stopPlayback();
         outputActive_ = false;
+        outputAudioBytes_ = 0;
       }
       break;
     }
@@ -123,11 +129,23 @@ void RobotClient::handleSocketEvent(WStype_t type, uint8_t* payload, size_t leng
       if (payload == nullptr || length == 0 || length > kMaxSocketAudioBytes || length % 2 != 0) break;
       if (!outputActive_) {
         outputActive_ = audio_->startPlayback();
-        if (!outputActive_) break;
+        if (!outputActive_) {
+          Serial.println("Speaker I2S initialization failed");
+          break;
+        }
+        outputAudioBytes_ = 0;
+        Serial.println("Live response audio received; speaker I2S started");
       }
       if (!audio_->playPcm(payload, length)) {
+        if (audio_->wasBargeInRequested()) {
+          Serial.println("Speaker playback stopped by confirmed barge-in");
+        } else {
+          Serial.println("Speaker playback stopped after an I2S error");
+        }
         audio_->stopPlayback();
         outputActive_ = false;
+      } else {
+        outputAudioBytes_ += length;
       }
       break;
     default:

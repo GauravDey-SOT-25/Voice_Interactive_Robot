@@ -209,27 +209,31 @@ class GeminiLiveSession:
         return
 
     async def receive(self) -> AsyncIterator[LiveEvent]:
-        async for message in self.session.receive():
-            server_content = getattr(message, "server_content", None)
-            if server_content is None:
-                continue
-            turn = getattr(server_content, "model_turn", None)
-            for part in getattr(turn, "parts", []) or []:
-                inline = getattr(part, "inline_data", None)
-                data = getattr(inline, "data", None) if inline else None
-                if data:
-                    yield LiveEvent("audio", data=bytes(data))
-                text = getattr(part, "text", None)
-                if text:
-                    yield LiveEvent("event", text=json.dumps({"type": "transcript", "text": text}))
-            transcript = getattr(server_content, "input_transcription", None)
-            transcript_text = getattr(transcript, "text", None) if transcript else None
-            if transcript_text:
-                yield LiveEvent(
-                    "event", text=json.dumps({"type": "input_transcript", "text": transcript_text})
-                )
-            if getattr(server_content, "turn_complete", False):
-                yield LiveEvent("event", text='{"type":"response_complete"}')
+        # The SDK's receive() yields exactly one complete model turn and then
+        # returns. Keep invoking it so the device WebSocket stays open for the
+        # next user turn and the Live session can retain conversation context.
+        while True:
+            async for message in self.session.receive():
+                server_content = getattr(message, "server_content", None)
+                if server_content is None:
+                    continue
+                turn = getattr(server_content, "model_turn", None)
+                for part in getattr(turn, "parts", []) or []:
+                    inline = getattr(part, "inline_data", None)
+                    data = getattr(inline, "data", None) if inline else None
+                    if data:
+                        yield LiveEvent("audio", data=bytes(data))
+                    text = getattr(part, "text", None)
+                    if text:
+                        yield LiveEvent("event", text=json.dumps({"type": "transcript", "text": text}))
+                transcript = getattr(server_content, "input_transcription", None)
+                transcript_text = getattr(transcript, "text", None) if transcript else None
+                if transcript_text:
+                    yield LiveEvent(
+                        "event", text=json.dumps({"type": "input_transcript", "text": transcript_text})
+                    )
+                if getattr(server_content, "turn_complete", False):
+                    yield LiveEvent("event", text='{"type":"response_complete"}')
 
     async def close(self) -> None:
         await self.context.__aexit__(None, None, None)
