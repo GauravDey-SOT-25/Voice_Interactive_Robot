@@ -13,6 +13,11 @@
 namespace {
 constexpr size_t kReferenceFrames = 8192;
 constexpr size_t kDmaFrames = 256;
+// AFE frame sizes are platform/configuration dependent and can exceed one
+// DMA descriptor. i2s_channel_read() can collect multiple descriptors, so
+// size the scratch buffer for the largest supported AFE frame instead of
+// incorrectly rejecting any frame larger than kDmaFrames.
+constexpr size_t kMaxAfeChunkFrames = 1024;
 }
 
 bool AudioEngine::begin() {
@@ -110,8 +115,16 @@ bool AudioEngine::readEnhanced(int16_t* destination, size_t capacity, size_t* fr
   auto* afe = static_cast<esp_afe_sr_data_t*>(afeData_);
   const int chunk = iface->get_feed_chunksize(afe);
   if (chunk <= 0 || capacity < static_cast<size_t>(chunk)) return false;
-  int32_t raw[kDmaFrames];
-  if (static_cast<size_t>(chunk) > kDmaFrames) return false;
+  int32_t raw[kMaxAfeChunkFrames];
+  if (static_cast<size_t>(chunk) > kMaxAfeChunkFrames) {
+    static uint32_t lastReportMs = 0;
+    if (millis() - lastReportMs >= 1000) {
+      Serial.printf("AFE frame too large: %d samples (limit %u)\n", chunk,
+                    static_cast<unsigned>(kMaxAfeChunkFrames));
+      lastReportMs = millis();
+    }
+    return false;
+  }
   size_t bytesRead = 0;
   const esp_err_t readResult = i2s_channel_read(static_cast<i2s_chan_handle_t>(microphoneChannel_), raw, chunk * sizeof(int32_t), &bytesRead, 1000);
   if ((readResult != ESP_OK && readResult != ESP_ERR_TIMEOUT) || bytesRead != static_cast<size_t>(chunk) * sizeof(int32_t)) return false;
